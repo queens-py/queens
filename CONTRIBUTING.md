@@ -76,10 +76,25 @@ Complete and meaningful docstrings are required as they are used to generate the
 
 ##### QUEENS coding conventions
 Like every codebase, QUEENS follows some project-specific coding conventions. Below is a list of common ones:
+
 - Use `pathlib.Path` objects instead of strings to handle paths and directories.
 - If relative paths within the QUEENS source are needed, use the [relative_path_from_queens_source](src/queens/utils/path.py#L24) function.
 - Decorate the init method of QUEENS objects with the `log_init_args` decorator from [src/queens/utils/logger_settings.py](src/queens/utils/logger_settings.py#L248). This automatically logs the arguments passed to the init.
 - We only allow disabling pylint warnings for specific lines, not for entire files. If you disable warnings, please use the long pylint description, not just the code.
+
+###### Naming conventions
+
+- Use plural names for packages that group implementations, for example, `iterators`,
+  `data_processors`, and `schedulers`.
+- Do not repeat a package or component type in module and class names when it is already clear from
+  the surrounding package. For example, use `queens.iterators.grid.Grid` instead of
+  `queens.iterators.grid_iterator.GridIterator`.
+- Prefer descriptive names. Write out names containing up to three words and abbreviate longer names
+  when an established and unambiguous abbreviation is available.
+- Do not add `Base` or a similar suffix to abstract base class names. Name the class after the
+  abstraction it represents, for example, `Optimization` instead of `OptimizationBase`.
+- Place abstract base classes that are internal implementation details in modules whose names start
+  with an underscore, for example, `queens.iterators._optimization`.
 
 ##### Changing dependencies
 QUEENS declares dependencies in `pyproject.toml` and locks the Pixi environments in `pixi.lock`.
