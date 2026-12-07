@@ -82,6 +82,10 @@ venv.bak/
 
 # best editor ever files
 *.swp
+
+# macOS Finder files
+.DS_Store
+
 # pixi environments
 .pixi/*
 !.pixi/config.toml
