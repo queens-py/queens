@@ -56,8 +56,8 @@ class AdaptiveSamplingVisualization:
     Attributes:
         layout: Layout of the figure, either "pair_grid" or "1d_marginals".
         figure_size: Figure size (width, height) in inches.
-        kde_grid_size: Number of grid points per axis for bivariate densities.
-        kde_num_points: Number of grid points for univariate densities.
+        kde_num_points_1d: Number of grid points for univariate densities.
+        kde_num_points_2d: Number of grid points per axis for bivariate densities.
         contour_levels: Number of contour levels for bivariate densities.
         colormap: Name of the matplotlib colormap for bivariate densities.
         output_format: File format of the saved plots, either "svg" or "png".
@@ -67,8 +67,8 @@ class AdaptiveSamplingVisualization:
         self,
         layout: Literal["pair_grid", "1d_marginals"] = "pair_grid",
         figure_size: tuple[float, float] | None = None,
-        kde_grid_size: int = 50,
-        kde_num_points: int = 500,
+        kde_num_points_1d: int = 500,
+        kde_num_points_2d: int = 100,
         contour_levels: int = 10,
         colormap: str = "Blues",
         output_format: Literal["svg", "png"] = "svg",
@@ -79,16 +79,18 @@ class AdaptiveSamplingVisualization:
             layout: Layout of the figure, either "pair_grid" or "1d_marginals".
             figure_size: Figure size (width, height) in inches. Grows with the number of
                 parameters by default.
-            kde_grid_size: Number of grid points per axis for bivariate densities.
-            kde_num_points: Number of grid points for univariate densities.
+            kde_num_points_1d: Number of grid points for univariate densities. Half of them span
+                the axis range, the other half the bulk of the particles.
+            kde_num_points_2d: Number of grid points per axis for bivariate densities. Half of them
+                span the axis range, the other half the bulk of the particles.
             contour_levels: Number of contour levels for bivariate densities.
             colormap: Name of the matplotlib colormap for bivariate densities.
             output_format: File format of the saved plots, either "svg" or "png".
         """
         self.layout = layout
         self.figure_size = figure_size
-        self.kde_grid_size = kde_grid_size
-        self.kde_num_points = kde_num_points
+        self.kde_num_points_1d = kde_num_points_1d
+        self.kde_num_points_2d = kde_num_points_2d
         self.contour_levels = contour_levels
         self.colormap = colormap
         self.output_format = output_format
@@ -227,6 +229,7 @@ class AdaptiveSamplingVisualization:
                         upper_axes=axes[col, row],
                         values=particles[:, [col, row]],
                         weights=weights,
+                        bounds=bounds[[col, row]],
                     )
                     # plot the training samples on top in the upper triangle
                     _plot_training_samples(
@@ -260,13 +263,12 @@ class AdaptiveSamplingVisualization:
     ) -> None:
         """Plot a univariate posterior density."""
         kde = GaussianKDE(values, weights=weights)
-        density_bounds = _density_bounds(kde)
-        density_grid = np.linspace(density_bounds[0, 0], density_bounds[0, 1], self.kde_num_points)
+        density_grid = _density_grids(kde, bounds, self.kde_num_points_1d)[0]
         density = kde.pdf(density_grid)
         axes.plot(density_grid, density, color="tab:blue", label=label)
         axes.fill_between(density_grid, density, color="tab:blue", alpha=0.3)
 
-        grid = np.linspace(bounds[0], bounds[1], self.kde_num_points)
+        grid = np.linspace(bounds[0], bounds[1], self.kde_num_points_1d)
         prior_density = _prior_density(prior=prior, grid=grid)
         if prior_density is not None:
             axes.plot(grid, prior_density, color="tab:orange", label="Prior density")
@@ -290,29 +292,26 @@ class AdaptiveSamplingVisualization:
         upper_axes: Axes,
         values: np.ndarray,
         weights: np.ndarray,
+        bounds: np.ndarray,
     ) -> None:
         """Plot a bivariate posterior density."""
         kde = GaussianKDE(values, weights=weights)
-        density_bounds = _density_bounds(kde)
-        grid_x, grid_y = np.meshgrid(
-            np.linspace(density_bounds[0, 0], density_bounds[0, 1], self.kde_grid_size),
-            np.linspace(density_bounds[1, 0], density_bounds[1, 1], self.kde_grid_size),
-        )
+        x_values, y_values = _density_grids(kde, bounds, self.kde_num_points_2d)
+        grid_x, grid_y = np.meshgrid(x_values, y_values)
         density = kde.pdf(np.column_stack([grid_x.ravel(), grid_y.ravel()])).reshape(grid_x.shape)
-        contours = lower_axes.contourf(
+        lower_axes.contourf(
             grid_x,
             grid_y,
             density,
             levels=np.linspace(0.0, np.max(density), self.contour_levels + 1),
             cmap=self.colormap,
         )
-        # The density grid may not cover the panel, so fill the rest with the lowest band's color.
-        lower_axes.set_facecolor(tuple(np.asarray(contours.get_facecolor())[0]))
         upper_axes.contour(
             grid_y,
             grid_x,
             density,
-            levels=3,
+            # Exclude zero, where the density underflows far from the particles.
+            levels=np.linspace(0.0, np.max(density), 5)[1:-1],
             colors="lightgrey",
             linewidths=0.6,
             zorder=0,
@@ -355,15 +354,26 @@ def _posterior_label(dimension: int, num_parameters: int) -> str:
     return f"{name}{marginal} posterior density"
 
 
-def _density_bounds(kde: GaussianKDE) -> np.ndarray:
-    """Determine bounds outside which a KDE is negligible.
+def _density_grids(kde: GaussianKDE, bounds: np.ndarray, num_points: int) -> list[np.ndarray]:
+    """Create a density grid for each dimension of a KDE.
 
-    The bounds span four standard deviations around the mean, so that
-    the density grid resolves narrow posteriors independently of the
-    plot bounds.
+    Half of the points span the axis range, so that distant modes are
+    shown. The other half span four standard deviations around the mean
+    within the axis range, so that narrow posteriors are resolved.
     """
     width = 4.0 * np.sqrt(np.diag(kde.covariance))
-    return np.column_stack([kde.mean - width, kde.mean + width])
+    num_points_axis = num_points // 2
+    return [
+        np.union1d(
+            np.linspace(lower, upper, num_points_axis),
+            np.linspace(
+                max(mean - bulk_width, lower),
+                min(mean + bulk_width, upper),
+                num_points - num_points_axis,
+            ),
+        )
+        for (lower, upper), mean, bulk_width in zip(np.atleast_2d(bounds), kde.mean, width)
+    ]
 
 
 def _prior_density(prior: Any, grid: np.ndarray) -> np.ndarray | None:

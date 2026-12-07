@@ -47,7 +47,7 @@ def _adaptive_sampling_results(num_parameters):
 def _plot(results, num_parameters, global_settings, **kwargs):
     """Plot with coarse grids for fast tests."""
     visualization = AdaptiveSamplingVisualization(
-        kde_grid_size=8, kde_num_points=20, contour_levels=4, **kwargs
+        kde_num_points_1d=20, kde_num_points_2d=16, contour_levels=4, **kwargs
     )
     visualization.plot(
         results,
