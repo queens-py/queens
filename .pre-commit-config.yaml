@@ -48,10 +48,9 @@ repos:
       - id: commitizen
         name: commitizen
         entry: cz
-        args: ["check", "--commit-msg-file", ".git/COMMIT_EDITMSG"]
-        pass_filenames: false
+        args: ["check", "--commit-msg-file"]
         language: system
-        stages: [commit-msg, manual]
+        stages: [commit-msg]
       - id: isort
         name: isort (python)
         entry: isort
