@@ -24,6 +24,7 @@ from pathlib import Path
 from queens.schedulers._scheduler import CLEANUP_SCHEDULERS
 from queens.utils.ascii_art import print_banner_and_description
 from queens.utils.logger_settings import reset_logging, setup_basic_logging
+from queens.utils.main_guard import raise_if_process_is_importing_main
 from queens.utils.path import PATH_TO_ROOT, create_folder_if_not_existent
 from queens.utils.printing import get_str_table
 from queens.utils.run_subprocess import run_subprocess
@@ -49,6 +50,10 @@ class GlobalSettings:
             output_dir (str, Path): Output directory for queens run
             debug (bool): True if debug mode is to be used
         """
+        # Fail early with an informative error, e.g., before overwriting the log file of the main
+        # process, if a new process re-imports a main script without main guard
+        raise_if_process_is_importing_main()
+
         self.output_dir = create_folder_if_not_existent(output_dir)
 
         # Remove spaces as they can cause problems later on
