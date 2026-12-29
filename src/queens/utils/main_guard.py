@@ -34,7 +34,8 @@ from queens.utils.exceptions import MissingMainGuardError
 
 # Settings of the process that tests if the main script has a main guard
 TEST_PROCESS_NAME = "queens_main_guard_test"
-TEST_PROCESS_TIMEOUT = 60  # in seconds
+TEST_PROCESS_TIMEOUT = 15  # in seconds
+TEST_PROCESS_SHUTDOWN_TIMEOUT = 5  # in seconds
 MISSING_MAIN_GUARD_EXIT_CODE = 87
 
 MAIN_GUARD_INSTRUCTIONS = (
@@ -47,12 +48,16 @@ MAIN_GUARD_INSTRUCTIONS = (
 )
 
 
-def exit_successfully() -> None:
+def exit_within_timeout() -> None:
     """Target of the test process.
 
-    A regular exit would wait for threads started by the main script.
+    The process exits regularly to clean up, e.g., temporary directories
+    of the main script. Since it also waits for threads started by the
+    main script, we force the exit after a timeout.
     """
-    os._exit(0)  # pylint: disable=protected-access
+    timer = threading.Timer(TEST_PROCESS_SHUTDOWN_TIMEOUT, os._exit, args=(0,))
+    timer.daemon = True  # do not wait for the timer itself
+    timer.start()
 
 
 def raise_if_main_guard_is_missing() -> None:
@@ -71,7 +76,7 @@ def raise_if_main_guard_is_missing() -> None:
     # The 'forkserver' method re-imports the main script in the same way as 'spawn'. We always use
     # 'spawn', since the fork server is shared and must not be started before Dask configures it.
     process = multiprocessing.get_context("spawn").Process(
-        target=exit_successfully, name=TEST_PROCESS_NAME
+        target=exit_within_timeout, name=TEST_PROCESS_NAME
     )
     process.start()
     process.join(TEST_PROCESS_TIMEOUT)

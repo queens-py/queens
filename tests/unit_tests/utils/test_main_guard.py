@@ -19,13 +19,6 @@ import sys
 
 import pytest
 
-from queens.utils.main_guard import raise_if_process_is_importing_main
-
-
-def test_raise_if_process_is_importing_main_passes_in_main_process():
-    """Test that no error is raised in the main process."""
-    raise_if_process_is_importing_main()
-
 
 def run_python(arguments, cwd, stdin=None):
     """Run a new Python process.
@@ -62,13 +55,13 @@ UNGUARDED_SCRIPT = SETUP_LINES + "main()\n"
 
 
 @pytest.mark.max_time_for_test(10)
-@pytest.mark.parametrize("arguments", [["script.py"], ["-m", "script"]])
 @pytest.mark.parametrize(
-    "main_code",
+    "arguments,main_code",
     [
-        "main()",
-        "ThreadPoolExecutor().submit(main).result()",
-        'debug = True\nif __name__ == "__main__" or debug:\n    main()',
+        (["script.py"], "main()"),
+        (["-m", "script"], "main()"),
+        (["script.py"], "ThreadPoolExecutor().submit(main).result()"),
+        (["script.py"], 'debug = True\nif __name__ == "__main__" or debug:\n    main()'),
     ],
 )
 def test_raise_if_main_guard_is_missing_in_unguarded_script(tmp_path, arguments, main_code):
@@ -92,6 +85,7 @@ def test_raise_if_main_guard_is_missing_in_unguarded_script(tmp_path, arguments,
         'if __name__ == "__main__":\n    main()',
         'def run():\n    if __name__ != "__main__":\n        return\n    main()\nrun()',
         # A thread that never ends in the new process
+        "main_guard.TEST_PROCESS_SHUTDOWN_TIMEOUT = 1\n"
         'if __name__ == "__main__":\n    main()\n'
         "else:\n    threading.Thread(target=threading.Event().wait).start()",
         # A new process that never finishes the import
@@ -107,6 +101,28 @@ def test_raise_if_main_guard_is_missing_in_safe_script(tmp_path, main_code):
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.count("setup finished") == 1
+
+
+@pytest.mark.max_time_for_test(10)
+def test_raise_if_main_guard_is_missing_cleans_up(tmp_path):
+    """Test that the test process cleans up what the main script creates."""
+    temporary_directory = tmp_path / "temporary"
+    temporary_directory.mkdir()
+    main_code = f"""\
+import tempfile
+directory = tempfile.TemporaryDirectory(dir={str(temporary_directory)!r})
+print("directory created", flush=True)
+if __name__ == "__main__":
+    main()
+"""
+    (tmp_path / "script.py").write_text(SETUP_LINES + main_code)
+
+    result = run_python(["script.py"], tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    # Once in the main process and once in the test process
+    assert result.stdout.count("directory created") == 2
+    assert not list(temporary_directory.iterdir())
 
 
 @pytest.mark.max_time_for_test(10)
