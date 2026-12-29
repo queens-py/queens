@@ -72,9 +72,13 @@ class BMFMCVisualization:
             Path(plotting_options.get("plotting_dir"), name)
             for name in plotting_options["plot_names"]
         ]
-        save_bools = plotting_options.get("save_bool")
-        plot_booleans = plotting_options.get("plot_booleans")
-        return cls(paths, save_bools, predictive_var, BMFMC_reference, plot_booleans)
+        return cls(
+            paths=paths,
+            save_bools=plotting_options.get("save_bool"),
+            predictive_var=predictive_var,
+            no_features_ref=BMFMC_reference,
+            plot_booleans=plotting_options.get("plot_booleans"),
+        )
 
     def plot_pdfs(self, output):
         """Plot pdfs.
