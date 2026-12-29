@@ -24,14 +24,17 @@ point to this cause, so we detect it ourselves and raise an informative
 error instead.
 """
 
-import ast
 import inspect
 import multiprocessing
+import os
 import sys
-import tokenize
-from multiprocessing import spawn
+from multiprocessing.context import BaseContext
 
 from queens.utils.exceptions import MissingMainGuardError
+
+# Name and exit code of the process that tests if the main script has a main guard
+TEST_PROCESS_NAME = "queens_main_guard_test"
+MISSING_MAIN_GUARD_EXIT_CODE = 87
 
 MAIN_GUARD_INSTRUCTIONS = (
     "Every new process that is started by multiprocessing (e.g., a Dask worker of the Local "
@@ -43,97 +46,40 @@ MAIN_GUARD_INSTRUCTIONS = (
 )
 
 
-def is_process_importing_main() -> bool:
-    """Check if this is a new process importing the main script.
-
-    This mirrors the check of the Python standard library in
-    ``multiprocessing.spawn._check_not_importing_main``: while a process started via ``spawn`` or
-    ``forkserver`` is bootstrapping, i.e., while it imports the main script, the attribute
-    ``_inheriting`` of the current process is set to True. It is not set for processes started
-    via ``fork``, since they do not re-import the main script.
-
-    Returns:
-        True if the main script is being (re-)imported by a new process.
-    """
-    return getattr(multiprocessing.current_process(), "_inheriting", False)
+def do_nothing() -> None:
+    """Target of the test process."""
 
 
-def do_new_processes_import_main() -> bool:
-    """Check if new processes would (re-)import the main script.
-
-    This is the case for Python scripts, but not for, e.g., Jupyter notebooks, since their main
-    module does not belong to a file. Instead of detecting notebooks, we use the instructions that
-    ``multiprocessing`` itself passes to new processes.
-
-    Returns:
-        True if processes started via ``spawn`` or ``forkserver`` import the main script.
-    """
-    preparation_data = spawn.get_preparation_data("main_guard_check")
-    return "init_main_from_path" in preparation_data or "init_main_from_name" in preparation_data
-
-
-def find_unguarded_main_statement() -> tuple[str, int] | None:
-    """Find the currently executed main script statement if it is not guarded.
-
-    The call stack is searched for the top-level statement of the main script that led to the call
-    of this function. The statement counts as guarded if it is part of an ``if`` statement whose
-    condition uses ``__name__``.
-
-    Returns:
-        Path of the main script and line number of the unguarded statement. None if the statement is
-            guarded or can not be determined, e.g., because the source code is not available.
-    """
-    main_namespace = vars(sys.modules["__main__"])
-    frame = inspect.currentframe()
-    while frame is not None and not (
-        frame.f_code.co_name == "<module>" and frame.f_globals is main_namespace
-    ):
-        frame = frame.f_back
-    if frame is None:
-        return None
-
-    script_path, line_number = frame.f_code.co_filename, frame.f_lineno
-    try:
-        with tokenize.open(script_path) as script:
-            syntax_tree = ast.parse(script.read())
-    except (OSError, SyntaxError, ValueError):
-        return None
-
-    for node in ast.walk(syntax_tree):
-        if (
-            isinstance(node, ast.If)
-            and node.lineno <= line_number <= (node.end_lineno or node.lineno)
-            and any(
-                isinstance(child, ast.Name) and child.id == "__name__"
-                for child in ast.walk(node.test)
-            )
-        ):
-            return None
-
-    return script_path, line_number
-
-
-def raise_if_main_guard_is_missing() -> None:
+def raise_if_main_guard_is_missing(context: BaseContext) -> None:
     """Raise an error in the main process if the main script is not guarded.
 
-    Call this before starting new processes that would re-import the main script.
+    Call this before starting new processes that would re-import the main script. We start a test
+    process that does nothing. If the main script is not guarded, the test process runs the QUEENS
+    setup again, reaches :func:`raise_if_process_is_importing_main` and stops with a dedicated exit
+    code.
+
+    Args:
+        context: Multiprocessing context that is used to start the new processes
 
     Raises:
-        MissingMainGuardError: If new processes would run the current statement of the main script
-            again.
+        MissingMainGuardError: If new processes would run the QUEENS setup again.
     """
-    if not do_new_processes_import_main():
-        return
+    raise_if_process_is_importing_main()
 
-    unguarded_statement = find_unguarded_main_statement()
-    if unguarded_statement is None:
-        return
-
-    script_path, line_number = unguarded_statement
-    raise MissingMainGuardError(
-        f"\n\nThe code in line {line_number} of your main script '{script_path}' starts new "
-        "processes, but is not protected by a main guard.\n" + MAIN_GUARD_INSTRUCTIONS
+    # The base class of the contexts does not define the process class
+    process = context.Process(  # type: ignore[attr-defined]
+        target=do_nothing, name=TEST_PROCESS_NAME
     )
+    process.start()
+    process.join()
+
+    # Other errors are not related to the main guard and are reported by the actual processes
+    if process.exitcode == MISSING_MAIN_GUARD_EXIT_CODE:
+        main_script = getattr(sys.modules["__main__"], "__file__", None)
+        raise MissingMainGuardError(
+            f"\n\nQUEENS can not start new processes, because your main script '{main_script}' "
+            "is not protected by a main guard.\n" + MAIN_GUARD_INSTRUCTIONS
+        )
 
 
 def raise_if_process_is_importing_main() -> None:
@@ -147,14 +93,25 @@ def raise_if_process_is_importing_main() -> None:
     Raises:
         MissingMainGuardError: If called while a new process (re-)imports the main script.
     """
-    if not is_process_importing_main():
+    # New processes import the main script as module '__mp_main__'. Its top-level code is only
+    # active during this import, but not when the process subsequently loads its target function.
+    main_script = next(
+        (
+            frame_info.filename
+            for frame_info in inspect.stack(context=0)
+            if frame_info.function == "<module>"
+            and frame_info.frame.f_globals.get("__name__") == "__mp_main__"
+        ),
+        None,
+    )
+    if main_script is None:
         return
 
-    # While the main script is re-imported, it is executed as module '__mp_main__'
-    main_script = getattr(sys.modules.get("__mp_main__"), "__file__", None)
-    script_description = f"your main script '{main_script}'" if main_script else "your main script"
+    if multiprocessing.current_process().name == TEST_PROCESS_NAME:
+        # Stop immediately and without output, the main process raises the error
+        os._exit(MISSING_MAIN_GUARD_EXIT_CODE)  # pylint: disable=protected-access
 
     raise MissingMainGuardError(
-        f"\n\nQUEENS is being set up in a new process that re-imports {script_description}.\n"
-        + MAIN_GUARD_INSTRUCTIONS
+        "\n\nQUEENS is being set up in a new process that re-imports your main script "
+        f"'{main_script}'.\n" + MAIN_GUARD_INSTRUCTIONS
     )

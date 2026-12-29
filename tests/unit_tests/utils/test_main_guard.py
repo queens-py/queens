@@ -14,52 +14,17 @@
 #
 """Unit tests for the detection of a missing main guard."""
 
-import multiprocessing
 import subprocess
 import sys
 
 import pytest
 
-from queens.utils.exceptions import MissingMainGuardError
-from queens.utils.main_guard import (
-    is_process_importing_main,
-    raise_if_main_guard_is_missing,
-    raise_if_process_is_importing_main,
-)
-
-
-@pytest.fixture(name="process_importing_main")
-def fixture_process_importing_main(monkeypatch):
-    """Mimic a new process that is (re-)importing the main script."""
-    monkeypatch.setattr(multiprocessing.current_process(), "_inheriting", True, raising=False)
-
-
-def test_is_process_importing_main_false_in_main_process():
-    """Test that the main process is not detected."""
-    assert not is_process_importing_main()
-
-
-@pytest.mark.usefixtures("process_importing_main")
-def test_is_process_importing_main_true_while_inheriting():
-    """Test that a bootstrapping process is detected."""
-    assert is_process_importing_main()
+from queens.utils.main_guard import raise_if_process_is_importing_main
 
 
 def test_raise_if_process_is_importing_main_passes_in_main_process():
     """Test that no error is raised in the main process."""
     raise_if_process_is_importing_main()
-
-
-@pytest.mark.usefixtures("process_importing_main")
-def test_raise_if_process_is_importing_main_raises_while_inheriting():
-    """Test that an informative error is raised while inheriting."""
-    with pytest.raises(MissingMainGuardError, match='if __name__ == "__main__":'):
-        raise_if_process_is_importing_main()
-
-
-def test_raise_if_main_guard_is_missing_passes_in_pytest():
-    """Test that no error is raised if pytest is the main script."""
-    raise_if_main_guard_is_missing()
 
 
 def run_python(arguments, cwd, stdin=None):
@@ -85,9 +50,10 @@ def run_python(arguments, cwd, stdin=None):
 
 
 SETUP_LINES = """\
+import multiprocessing
 from queens.utils.main_guard import raise_if_main_guard_is_missing
-def main():
-    raise_if_main_guard_is_missing()
+def main(start_method="spawn"):
+    raise_if_main_guard_is_missing(multiprocessing.get_context(start_method))
     print("setup finished")
 """
 UNGUARDED_SCRIPT = SETUP_LINES + "main()\n"
@@ -95,27 +61,57 @@ UNGUARDED_SCRIPT = SETUP_LINES + "main()\n"
 
 @pytest.mark.max_time_for_test(10)
 @pytest.mark.parametrize("arguments", [["script.py"], ["-m", "script"]])
-def test_raise_if_main_guard_is_missing_in_unguarded_script(tmp_path, arguments):
-    """Test that the error points to the unguarded line of the script."""
+@pytest.mark.parametrize(
+    "main_code",
+    [
+        "main()",
+        'main("forkserver")',
+        'debug = True\nif __name__ == "__main__" or debug:\n    main()',
+    ],
+)
+def test_raise_if_main_guard_is_missing_in_unguarded_script(tmp_path, arguments, main_code):
+    """Test that only the main process raises an error."""
     script_path = tmp_path / "script.py"
-    script_path.write_text(UNGUARDED_SCRIPT)
+    script_path.write_text(SETUP_LINES + main_code + "\n")
 
     result = run_python(arguments, tmp_path)
 
     assert result.returncode != 0
-    assert "MissingMainGuardError" in result.stderr
-    assert "The code in line 5 of your main script" in result.stderr
-    assert "script.py" in result.stderr
+    assert "QUEENS can not start new processes" in result.stderr
+    assert str(script_path) in result.stderr
+    assert result.stderr.count("Traceback") == 1
     assert "setup finished" not in result.stdout
 
 
 @pytest.mark.max_time_for_test(10)
-@pytest.mark.parametrize("condition", ['__name__ == "__main__"', '"__main__" == __name__'])
-def test_raise_if_main_guard_is_missing_in_guarded_script(tmp_path, condition):
-    """Test that a script with main guard runs without error."""
-    (tmp_path / "script.py").write_text(SETUP_LINES + f"if {condition}:\n    main()\n")
+@pytest.mark.parametrize(
+    "main_code",
+    [
+        'if __name__ == "__main__":\n    main()',
+        'if __name__ == "__main__":\n    main("forkserver")',
+        'def run():\n    if __name__ != "__main__":\n        return\n    main()\nrun()',
+        'main("fork")',
+    ],
+)
+def test_raise_if_main_guard_is_missing_in_safe_script(tmp_path, main_code):
+    """Test that scripts run if new processes do not repeat the setup."""
+    (tmp_path / "script.py").write_text(SETUP_LINES + main_code + "\n")
 
     result = run_python(["script.py"], tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("setup finished") == 1
+
+
+@pytest.mark.max_time_for_test(10)
+def test_raise_if_main_guard_is_missing_in_package_entry_point(tmp_path):
+    """Test that the entry point of a package needs no main guard."""
+    package_path = tmp_path / "package"
+    package_path.mkdir()
+    (package_path / "__init__.py").touch()
+    (package_path / "__main__.py").write_text(UNGUARDED_SCRIPT)
+
+    result = run_python(["-m", "package"], tmp_path)
 
     assert result.returncode == 0, result.stderr
     assert "setup finished" in result.stdout
@@ -150,3 +146,29 @@ print(f"exitcode: {{process.exitcode}}")
     assert "MissingMainGuardError" in result.stderr
     assert str(script_path) in result.stderr
     assert "exitcode: 1" in result.stdout
+
+
+@pytest.mark.max_time_for_test(10)
+def test_raise_if_process_is_importing_main_in_module_of_target(tmp_path):
+    """Test that a target module may contain a QUEENS setup."""
+    target_module = """\
+from queens.utils.main_guard import raise_if_process_is_importing_main
+raise_if_process_is_importing_main()
+def target():
+    print("target finished")
+"""
+    script = """\
+import multiprocessing
+if __name__ == "__main__":
+    from target_module import target
+    process = multiprocessing.get_context("spawn").Process(target=target)
+    process.start()
+    process.join()
+"""
+    (tmp_path / "target_module.py").write_text(target_module)
+    (tmp_path / "script.py").write_text(script)
+
+    result = run_python(["script.py"], tmp_path)
+
+    assert "MissingMainGuardError" not in result.stderr
+    assert "target finished" in result.stdout

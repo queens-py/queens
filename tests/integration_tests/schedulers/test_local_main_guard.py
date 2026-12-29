@@ -14,6 +14,7 @@
 #
 """Integration tests for the main guard check of the local scheduler."""
 
+import os
 import subprocess
 import sys
 
@@ -84,19 +85,25 @@ def assert_results_are_correct(result_file):
     )
 
 
-def run_script(script_path, code):
+def run_script(script_path, code, **environment):
     """Write code to a script and run it in a new Python process.
 
     Args:
         script_path (Path): Path to the script
         code (str): Code of the script
+        environment (dict): Additional environment variables
 
     Returns:
         subprocess.CompletedProcess: Result of the script run
     """
     script_path.write_text(code)
     return subprocess.run(
-        [sys.executable, str(script_path)], capture_output=True, text=True, check=False, timeout=60
+        [sys.executable, str(script_path)],
+        env=os.environ | environment,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
     )
 
 
@@ -109,7 +116,8 @@ def test_local_in_script_without_main_guard(tmp_path, queens_run_script, result_
 
     assert result.returncode != 0
     assert "MissingMainGuardError" in result.stderr
-    assert str(script_path) in result.stderr
+    # Only the main process raises the error with this message
+    assert f"because your main script '{script_path}' is not protected" in result.stderr
     assert not result_file.exists()
 
 
@@ -118,6 +126,19 @@ def test_local_in_script_with_main_guard(tmp_path, queens_run_script, result_fil
     """Test that a complete QUEENS run in a script with main guard succeeds."""
     script_path = tmp_path / "script.py"
     result = run_script(script_path, queens_run_script + 'if __name__ == "__main__":\n    main()\n')
+
+    assert result.returncode == 0, result.stderr
+    assert_results_are_correct(result_file)
+
+
+@pytest.mark.max_time_for_test(30)
+def test_local_with_forked_workers_without_main_guard(tmp_path, queens_run_script, result_file):
+    """Test that forked Dask workers need no main guard."""
+    result = run_script(
+        tmp_path / "script.py",
+        queens_run_script + "main()\n",
+        DASK_DISTRIBUTED__WORKER__MULTIPROCESSING_METHOD="fork",
+    )
 
     assert result.returncode == 0, result.stderr
     assert_results_are_correct(result_file)
