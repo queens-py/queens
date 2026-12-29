@@ -83,3 +83,7 @@ class SubprocessError(QueensException):
         if additional_message:
             message += "\n\n" + additional_message
         return cls(message)
+
+
+class MissingMainGuardError(QueensException):
+    """Exception for a main script without main guard."""
