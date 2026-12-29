@@ -112,7 +112,11 @@ def test_local_in_script_without_main_guard(tmp_path, queens_run_script, result_
     """Test that the main process fails before starting any workers."""
     script_path = tmp_path / "script.py"
 
-    result = run_script(script_path, queens_run_script + "main()\n")
+    result = run_script(
+        script_path,
+        queens_run_script + "main()\n",
+        DASK_DISTRIBUTED__WORKER__MULTIPROCESSING_METHOD="spawn",
+    )
 
     assert result.returncode != 0
     assert "MissingMainGuardError" in result.stderr
@@ -122,10 +126,15 @@ def test_local_in_script_without_main_guard(tmp_path, queens_run_script, result_
 
 
 @pytest.mark.max_time_for_test(30)
-def test_local_in_script_with_main_guard(tmp_path, queens_run_script, result_file):
+@pytest.mark.parametrize("start_method", ["spawn", "forkserver"])
+def test_local_in_script_with_main_guard(tmp_path, queens_run_script, result_file, start_method):
     """Test that a complete QUEENS run in a script with main guard succeeds."""
     script_path = tmp_path / "script.py"
-    result = run_script(script_path, queens_run_script + 'if __name__ == "__main__":\n    main()\n')
+    result = run_script(
+        script_path,
+        queens_run_script + 'if __name__ == "__main__":\n    main()\n',
+        DASK_DISTRIBUTED__WORKER__MULTIPROCESSING_METHOD=start_method,
+    )
 
     assert result.returncode == 0, result.stderr
     assert_results_are_correct(result_file)

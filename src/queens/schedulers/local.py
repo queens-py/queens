@@ -16,8 +16,8 @@
 
 import logging
 
+import dask
 from dask.distributed import Client, LocalCluster
-from distributed.utils import get_mp_context
 
 from queens.schedulers._dask import Dask
 from queens.utils.logger_settings import log_init_args
@@ -54,8 +54,9 @@ class Local(Dask):
                 exists already. If False, prompt user for confirmation before overwriting.
         """
         # Fail before starting the Dask workers if the main script has no main guard, since Dask
-        # would only report "Nanny failed to start".
-        raise_if_main_guard_is_missing(get_mp_context())
+        # would only report "Nanny failed to start". Forked workers do not re-import the script.
+        if dask.config.get("distributed.worker.multiprocessing-method") != "fork":
+            raise_if_main_guard_is_missing()
 
         # pylint: disable=duplicate-code
         experiment_dir = self.local_experiment_dir(

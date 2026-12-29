@@ -50,10 +50,12 @@ def run_python(arguments, cwd, stdin=None):
 
 
 SETUP_LINES = """\
-import multiprocessing
-from queens.utils.main_guard import raise_if_main_guard_is_missing
-def main(start_method="spawn"):
-    raise_if_main_guard_is_missing(multiprocessing.get_context(start_method))
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from queens.utils import main_guard
+def main():
+    main_guard.raise_if_main_guard_is_missing()
     print("setup finished")
 """
 UNGUARDED_SCRIPT = SETUP_LINES + "main()\n"
@@ -65,7 +67,7 @@ UNGUARDED_SCRIPT = SETUP_LINES + "main()\n"
     "main_code",
     [
         "main()",
-        'main("forkserver")',
+        "ThreadPoolExecutor().submit(main).result()",
         'debug = True\nif __name__ == "__main__" or debug:\n    main()',
     ],
 )
@@ -79,7 +81,7 @@ def test_raise_if_main_guard_is_missing_in_unguarded_script(tmp_path, arguments,
     assert result.returncode != 0
     assert "QUEENS can not start new processes" in result.stderr
     assert str(script_path) in result.stderr
-    assert result.stderr.count("Traceback") == 1
+    assert "in a new process that re-imports" not in result.stderr
     assert "setup finished" not in result.stdout
 
 
@@ -88,9 +90,13 @@ def test_raise_if_main_guard_is_missing_in_unguarded_script(tmp_path, arguments,
     "main_code",
     [
         'if __name__ == "__main__":\n    main()',
-        'if __name__ == "__main__":\n    main("forkserver")',
         'def run():\n    if __name__ != "__main__":\n        return\n    main()\nrun()',
-        'main("fork")',
+        # A thread that never ends in the new process
+        'if __name__ == "__main__":\n    main()\n'
+        "else:\n    threading.Thread(target=threading.Event().wait).start()",
+        # A new process that never finishes the import
+        'main_guard.TEST_PROCESS_TIMEOUT = 2\nif __name__ == "__main__":\n    main()\n'
+        "else:\n    time.sleep(1000)",
     ],
 )
 def test_raise_if_main_guard_is_missing_in_safe_script(tmp_path, main_code):

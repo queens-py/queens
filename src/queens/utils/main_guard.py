@@ -24,16 +24,17 @@ point to this cause, so we detect it ourselves and raise an informative
 error instead.
 """
 
-import inspect
 import multiprocessing
 import os
 import sys
-from multiprocessing.context import BaseContext
+import threading
+import traceback
 
 from queens.utils.exceptions import MissingMainGuardError
 
-# Name and exit code of the process that tests if the main script has a main guard
+# Settings of the process that tests if the main script has a main guard
 TEST_PROCESS_NAME = "queens_main_guard_test"
+TEST_PROCESS_TIMEOUT = 60  # in seconds
 MISSING_MAIN_GUARD_EXIT_CODE = 87
 
 MAIN_GUARD_INSTRUCTIONS = (
@@ -46,11 +47,15 @@ MAIN_GUARD_INSTRUCTIONS = (
 )
 
 
-def do_nothing() -> None:
-    """Target of the test process."""
+def exit_successfully() -> None:
+    """Target of the test process.
+
+    A regular exit would wait for threads started by the main script.
+    """
+    os._exit(0)  # pylint: disable=protected-access
 
 
-def raise_if_main_guard_is_missing(context: BaseContext) -> None:
+def raise_if_main_guard_is_missing() -> None:
     """Raise an error in the main process if the main script is not guarded.
 
     Call this before starting new processes that would re-import the main script. We start a test
@@ -58,20 +63,22 @@ def raise_if_main_guard_is_missing(context: BaseContext) -> None:
     setup again, reaches :func:`raise_if_process_is_importing_main` and stops with a dedicated exit
     code.
 
-    Args:
-        context: Multiprocessing context that is used to start the new processes
-
     Raises:
         MissingMainGuardError: If new processes would run the QUEENS setup again.
     """
     raise_if_process_is_importing_main()
 
-    # The base class of the contexts does not define the process class
-    process = context.Process(  # type: ignore[attr-defined]
-        target=do_nothing, name=TEST_PROCESS_NAME
+    # The 'forkserver' method re-imports the main script in the same way as 'spawn'. We always use
+    # 'spawn', since the fork server is shared and must not be started before Dask configures it.
+    process = multiprocessing.get_context("spawn").Process(
+        target=exit_successfully, name=TEST_PROCESS_NAME
     )
     process.start()
-    process.join()
+    process.join(TEST_PROCESS_TIMEOUT)
+    if process.is_alive():
+        # The main script blocks for reasons we can not determine
+        process.kill()
+        process.join()
 
     # Other errors are not related to the main guard and are reported by the actual processes
     if process.exitcode == MISSING_MAIN_GUARD_EXIT_CODE:
@@ -93,14 +100,17 @@ def raise_if_process_is_importing_main() -> None:
     Raises:
         MissingMainGuardError: If called while a new process (re-)imports the main script.
     """
-    # New processes import the main script as module '__mp_main__'. Its top-level code is only
-    # active during this import, but not when the process subsequently loads its target function.
+    # New processes import the main script as module '__mp_main__' in their main thread, even if the
+    # QUEENS setup runs in another thread. The top-level code is only active during this import, but
+    # not when the process subsequently loads its target function.
+    # pylint: disable-next=protected-access
+    main_thread_frame = sys._current_frames().get(threading.main_thread().ident or 0)
     main_script = next(
         (
-            frame_info.filename
-            for frame_info in inspect.stack(context=0)
-            if frame_info.function == "<module>"
-            and frame_info.frame.f_globals.get("__name__") == "__mp_main__"
+            frame.f_code.co_filename
+            for frame, _ in traceback.walk_stack(main_thread_frame)
+            if frame.f_code.co_name == "<module>"
+            and frame.f_globals.get("__name__") == "__mp_main__"
         ),
         None,
     )
