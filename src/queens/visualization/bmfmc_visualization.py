@@ -23,7 +23,6 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib import animation
 
 
 class BMFMCVisualization:
@@ -35,7 +34,6 @@ class BMFMCVisualization:
     Attributes:
        paths (list): List with paths to save the plots.
        save_bools (list): List with booleans to save plots.
-       animation_bool (bool): Flag for animation of 3D plots.
        predictive_var (bool): Flag for predictive variance plots.
        no_features_ref (bool): Flag for BMFMC-reference without informative features plot.
        plot_booleans (list): List of booleans for determining whether individual plots should be
@@ -45,13 +43,10 @@ class BMFMCVisualization:
         BMFMCVisualization (obj): Instance of the BMFMCVisualization Class
     """
 
-    def __init__(
-        self, paths, save_bools, animation_bool, predictive_var, no_features_ref, plot_booleans
-    ):
+    def __init__(self, paths, save_bools, predictive_var, no_features_ref, plot_booleans):
         """Initialize."""
         self.paths = paths
         self.save_bools = save_bools
-        self.animation_bool = animation_bool
         self.predictive_var = predictive_var
         self.no_features_ref = no_features_ref
         self.plot_booleans = plot_booleans
@@ -78,11 +73,8 @@ class BMFMCVisualization:
             for name in plotting_options["plot_names"]
         ]
         save_bools = plotting_options.get("save_bool")
-        animation_bool = plotting_options.get("save_bool")
         plot_booleans = plotting_options.get("plot_booleans")
-        return cls(
-            paths, save_bools, animation_bool, predictive_var, BMFMC_reference, plot_booleans
-        )
+        return cls(paths, save_bools, predictive_var, BMFMC_reference, plot_booleans)
 
     def plot_pdfs(self, output):
         """Plot pdfs.
@@ -185,9 +177,6 @@ class BMFMCVisualization:
             manifold_plotter = _get_manifold_plotter(output)
             if manifold_plotter is not None:
                 manifold_plotter(output, Y_LFs_mc, Y_HF_mc, Y_HF_train)
-
-            if self.animation_bool:
-                _animate_3d(output, Y_HF_mc, self.paths[1])
 
             if self.save_bools[1] is not None:
                 _save_plot(self.save_bools[1], self.paths[1])
@@ -399,53 +388,6 @@ def _2d_manifold(output, Y_LFs_mc, Y_HF_mc, Y_HF_train):
     ax2.minorticks_on()
     ax2.legend()
     fig2.set_size_inches(15, 15)
-
-
-def _animate_3d(output, Y_HF_mc, save_path):
-    """Animate 3D-data plots.
-
-    Animate 3D-data plots for better visual representation of the data.
-    Potentially save animation as mp4.
-
-    Args:
-        output(dict): Dictionary containing output data to plot.
-        Y_HF_mc (np.array): Vector with HF output Monte-Carlo reference data.
-        save_path (str): Path (with name) for saving the animation.
-
-    Returns:
-        Animation of 3D plots.
-    """
-
-    def init():
-        """Initialize."""
-        ax = plt.gca()
-        ax.scatter(
-            output["Z_mc"][:, 0, None],
-            output["Z_mc"][:, 1, None],
-            Y_HF_mc[:, None],
-            s=3,
-            c="darkgreen",
-            alpha=0.6,
-        )
-        ax.set_xlabel(r"$y_{\mathrm{LF}}$")
-        ax.set_ylabel(r"$\gamma$")
-        ax.set_zlabel(r"$y_{\mathrm{HF}}$")
-        ax.set_xlim3d(0, 1)
-        ax.set_ylim3d(0, 1)
-        ax.set_zlim3d(0, 1)
-        return ()
-
-    def animate(i):
-        """Animate."""
-        ax = plt.gca()
-        ax.view_init(elev=10.0, azim=i)
-        return ()
-
-    fig = plt.gcf()
-    anim = animation.FuncAnimation(fig, animate, init_func=init, frames=360, interval=20, blit=True)
-    # Save
-    save_path = save_path.split(".")[0] + ".mp4"
-    anim.save(save_path, fps=30, dpi=300, extra_args=["-vcodec", "libx264"])
 
 
 def _plot_pdf_var(output, reference_str=""):

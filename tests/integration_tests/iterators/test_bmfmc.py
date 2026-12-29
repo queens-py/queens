@@ -93,7 +93,6 @@ def test_bmfmc_currin88_random_vars_diverse_design(
                 "plotting_dir": plot_dir,
                 "plot_names": ["pdfs.eps", "manifold.eps", "ranking.eps"],
                 "save_bool": [False, False, False],
-                "animation_bool": False,
             },
         },
         initial_design={
