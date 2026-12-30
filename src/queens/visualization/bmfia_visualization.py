@@ -115,8 +115,11 @@ class BMFIAVisualization:
 
             _, ax = plt.subplots(figsize=(6, 6))
             ax.scatter(samples[:, 0], samples[:, 1], s=2, linewidths=0)
-            grid = np.meshgrid(np.linspace(-0.2, 1.2, 200), np.linspace(-0.2, 1.2, 200))
             kde = gaussian_kde(samples.T, weights=weights)
+            pad = 3 * np.sqrt(np.diag(kde.covariance))
+            grid = np.meshgrid(
+                *np.linspace(samples.min(axis=0) - pad, samples.max(axis=0) + pad, 200).T
+            )
             density = kde(np.reshape(grid, (2, -1))).reshape(200, 200)
             ax.contour(*grid, density, levels=10, colors="C0")
             ax.grid()
