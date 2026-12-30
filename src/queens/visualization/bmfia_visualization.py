@@ -20,8 +20,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import plotly.graph_objects as go
-import seaborn as sns
 from plotly.subplots import make_subplots
+from scipy.stats import gaussian_kde
 
 
 class BMFIAVisualization:
@@ -113,10 +113,16 @@ class BMFIAVisualization:
                     f"Your posterior has {samples.shape[1]}-dimensions. Abort ...."
                 )
 
-            sns.set_theme(style="whitegrid")
             _, ax = plt.subplots(figsize=(6, 6))
-            sns.scatterplot(x=samples[:, 0], y=samples[:, 1], s=5)
-            sns.kdeplot(x=samples[:, 0], y=samples[:, 1], weights=weights)
+            ax.scatter(samples[:, 0], samples[:, 1], s=2, linewidths=0)
+            kde = gaussian_kde(samples.T, weights=weights)
+            pad = 3 * np.sqrt(np.diag(kde.covariance))
+            grid = np.meshgrid(
+                *np.linspace(samples.min(axis=0) - pad, samples.max(axis=0) + pad, 200).T
+            )
+            density = kde(np.reshape(grid, (2, -1))).reshape(200, 200)
+            ax.contour(*grid, density, levels=10, colors="C0")
+            ax.grid()
 
             ax.set_title(r"Posterior distribution $p(x,y|D)$")
             ax.set_xlabel(rf"${dim_labels_lst[0]}$")
