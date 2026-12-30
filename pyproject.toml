@@ -40,7 +40,6 @@ dependencies = [
     "pymc>=5.28.4",
     "stable-baselines3>=2.8.0",
     "matplotlib>=3.10.8",
-    "seaborn>=0.13.2",
     "plotly>=6.6.0",
     "tqdm>=4.67.3",
     "pathos>=0.3.5",
@@ -220,7 +219,6 @@ jax = ">=0.5.2"
 pymc = ">=5.28.4"
 stable-baselines3 = ">=2.8.0"
 matplotlib = ">=3.10.8"
-seaborn = ">=0.13.2"
 plotly = ">=6.6.0"
 tqdm = ">=4.67.3"
 pathos = ">=0.3.5"
@@ -236,7 +234,6 @@ install-editable = "python -m pip install --no-deps --no-build-isolation -e ."
 
 [tool.pixi.feature.dev.dependencies]
 pytest = ">=9.0.3"
-py = ">=1.11.0"
 pytest-cov = ">=7.1.0"
 pytest-mock = ">=3.15.1"
 pytest-xdist = ">=3.8.0"
@@ -262,7 +259,6 @@ mypy = ">=1.20.1"
 pip-licenses = ">=5.5"
 
 [tool.pixi.feature.dev.pypi-dependencies]
-pylint-exit = ">=1.2.0"
 licenseheaders = ">=0.8.8"
 
 [tool.pixi.feature.tutorials.dependencies]
@@ -280,7 +276,6 @@ dev = { features = ["base", "dev", "tutorials", "fourc"], no-default-feature = t
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
-    "py>=1.11.0",
     "pytest-cov>=7.1.0",
     "pytest-mock>=3.15.1",
     "pytest-xdist>=3.8.0",
@@ -304,7 +299,6 @@ dev = [
     "ipykernel>=7.2.0",
     "mypy>=1.20.1",
     "pip-licenses>=5.5",
-    "pylint-exit>=1.2.0",
     "licenseheaders>=0.8.8",
 ]
 
